@@ -225,14 +225,13 @@ func formatICECandidate(id int, candidate webrtc.ICECandidate, iceParams webrtc.
 	b.WriteString("ufrag")
 	b.WriteByte(' ')
 	b.WriteString(iceParams.UsernameFragment)
-	b.WriteByte(' ')
-	b.WriteString("network-id")
-	b.WriteByte(' ')
-	b.WriteString(strconv.Itoa(id))
-	b.WriteByte(' ')
-	b.WriteString("network-cost")
-	b.WriteByte(' ')
-	b.WriteByte('0')
+	// libwebrtc writes network-id and network-cost only when they are not zero; pion's network cost is always 0
+	if id != 0 {
+		b.WriteByte(' ')
+		b.WriteString("network-id")
+		b.WriteByte(' ')
+		b.WriteString(strconv.Itoa(id))
+	}
 	return b.String()
 }
 

@@ -42,6 +42,8 @@ import (
 // over the 'ReliableDataChannel' (which may be read using Read or ReadPacket), and ensures closure
 // of its WebRTC transports to confirm that all transports within Conn are closed.
 type Conn struct {
+	// api is the [webrtc.API] the transports of the Conn were created with (data channels are created with it too).
+	api      *webrtc.API
 	ice      *webrtc.ICETransport
 	dtls     *webrtc.DTLSTransport
 	sctp     *webrtc.SCTPTransport
@@ -992,6 +994,7 @@ func newConn(api *webrtc.API, gathererOpts webrtc.ICEGatherOptions, id uint64, n
 	sctpCapabilities := sctpTransport.GetCapabilities()
 
 	c := &Conn{
+		api:      api,
 		ice:      iceTransport,
 		dtls:     dtlsTransport,
 		sctp:     sctpTransport,

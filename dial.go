@@ -33,6 +33,10 @@ type Dialer struct {
 	// set from [webrtc.NewAPI]. The [webrtc.SettingEngine] of the API should not allow detaching data channels, as it requires
 	// additional steps on the Conn (which cannot be determined by the Conn).
 	API *webrtc.API
+	// SettingEngine, if set, makes every connection use its own [webrtc.API] built from a copy of it with local ICE
+	// credentials in the vanilla client's format (a 4-character username fragment and a 24-character password, base64
+	// alphabet). API is not used for connections then.
+	SettingEngine *webrtc.SettingEngine
 
 	// Identity specifies the identity presented to the remote peer during
 	// connection negotiation.
@@ -178,7 +182,11 @@ func (d Dialer) DialContext(ctx context.Context, networkID string, signaling Sig
 			stop()
 		}
 	}()
-	c, err := newConn(d.API, gatherOptions(credentials, d.ICEGatherPolicy), d.ConnectionID, networkID, signaling.NetworkID(), dialerConn{
+	api, err := connAPI(d.SettingEngine, d.API)
+	if err != nil {
+		return nil, fmt.Errorf("create conn: %w", err)
+	}
+	c, err := newConn(api, gatherOptions(credentials, d.ICEGatherPolicy), d.ConnectionID, networkID, signaling.NetworkID(), dialerConn{
 		Dialer: d,
 		stop:   stop,
 	}, ErrorCodeFailedToCreateOffer)
@@ -385,7 +393,7 @@ func (d Dialer) startTransports(ctx context.Context, conn *Conn, desc *Descripti
 	}
 	conn.maxSegmentPayload.Store(conn.sctp.GetCapabilities().MaxMessageSize - 1)
 	for r := range messageReliabilityCapacity {
-		c, err := d.API.NewDataChannel(conn.sctp, r.Parameters())
+		c, err := conn.api.NewDataChannel(conn.sctp, r.Parameters())
 		if err != nil {
 			return fmt.Errorf("create %s: %w", r.Parameters().Label, err)
 		}

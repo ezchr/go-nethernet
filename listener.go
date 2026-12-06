@@ -34,6 +34,9 @@ type ListenConfig struct {
 	// be set from [webrtc.NewAPI]. The [webrtc.SettingEngine] of the API should not allow detaching data channels,
 	// as it requires additional steps on the Conn (which cannot be determined by the Conn).
 	API *webrtc.API
+	// SettingEngine, if set, makes every connection use its own [webrtc.API] built from a copy of it with local ICE
+	// credentials in the vanilla client's format (see [Dialer.SettingEngine]). API is not used for connections then.
+	SettingEngine *webrtc.SettingEngine
 
 	// ConnContext provides a [context.Context] for starting the ICE, DTLS, and SCTP transports of the Conn. If nil,
 	// a default [context.Context] with 5 seconds timeout will be used. The parent [context.Context] may be used to
@@ -448,8 +451,12 @@ func (n *listenerNegotiator) handleOffer(signal *Signal) error {
 		return wrapSignalError(fmt.Errorf("obtain credentials: %w", err), ErrorCodeSignalingTurnAuthFailed)
 	}
 
+	api, err := connAPI(n.conf.SettingEngine, n.conf.API)
+	if err != nil {
+		return wrapSignalError(fmt.Errorf("create conn API: %w", err), ErrorCodeFailedToCreatePeerConnection)
+	}
 	c, err := newConn(
-		n.conf.API,
+		api,
 		gatherOptions(credentials, n.conf.ICEGatherPolicy),
 		signal.ConnectionID,
 		signal.NetworkID,
