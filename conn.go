@@ -94,12 +94,21 @@ type Conn struct {
 	// networkID and localNetworkID are the IDs of the remote and local NetherNet networks.
 	networkID, localNetworkID string
 
+	// remoteOffer is the raw offer SDP exactly as the remote peer signaled it, kept for connections accepted by a
+	// Listener (empty for a Dialer's). See [Conn.RemoteOffer].
+	remoteOffer string
+
 	// ctx is the background context associated with the Conn.
 	ctx context.Context
 	// cancel is the function used to cancel the ctx with a cause.
 	// The first cause is preserved.
 	cancel context.CancelCauseFunc
 }
+
+// RemoteOffer returns the raw offer SDP the remote peer signaled when it opened this connection, as received. It is
+// set only for connections accepted by a Listener and is never modified after the Conn is published, so callers may
+// read it without synchronisation (for example to fingerprint the peer's WebRTC stack).
+func (conn *Conn) RemoteOffer() string { return conn.remoteOffer }
 
 // Read receives a message from the 'ReliableDataChannel'. The bytes of the message data are copied to
 // the given data. An error may be returned if the Conn has been closed by [Conn.Close].

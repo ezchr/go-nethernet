@@ -467,6 +467,8 @@ func (n *listenerNegotiator) handleOffer(signal *Signal) error {
 	if err != nil {
 		return fmt.Errorf("create peer connection: %w", err)
 	}
+	// keep the offer exactly as the remote peer wrote it (Conn.RemoteOffer)
+	c.remoteOffer = signal.Data
 	established := false
 	defer func() {
 		if !established {
