@@ -1,9 +1,11 @@
 package nethernet
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"sync"
+	"time"
 
 	"github.com/pion/webrtc/v4"
 )
@@ -91,6 +93,7 @@ func wrapDataChannel(channel *webrtc.DataChannel, reliability MessageReliability
 		close:    make(chan struct{}),
 		readDone: make(chan struct{}),
 	}
+	ch.guard.abort = func(err error) { go conn.close(err) }
 	ch.OnMessage(func(msg webrtc.DataChannelMessage) {
 		if err := ch.handleMessage(msg.Data); err != nil {
 			// Receiving an invalid or incomplete message is considered unrecoverable
@@ -98,7 +101,7 @@ func wrapDataChannel(channel *webrtc.DataChannel, reliability MessageReliability
 			// helps mitigate malformed or malicious input from a peer.
 			// The DataChannel invokes this callback while holding an internal lock,
 			// so the connection is closed in a goroutine to avoid deadlock.
-			go conn.close(fmt.Errorf("nethernet: handle message in %s: %w", ch.Label(), err))
+			ch.abortReceive(fmt.Errorf("nethernet: handle message in %s: %w", ch.Label(), err))
 		}
 	})
 	ch.OnClose(func() {
@@ -120,6 +123,7 @@ type dataChannel struct {
 	// messageMu guards message because Pion may invoke OnMessage concurrently
 	// with Conn/data channel closure.
 	messageMu sync.Mutex
+	guard     receiveGuard
 
 	// reliability is the reliability parameter for dataChannel.
 	// It controls how multiple segments received in the data channel is handled.
@@ -168,7 +172,27 @@ func parseMessage(b []byte) (*message, error) {
 // handleMessage handles a message received from a [webrtc.DataChannel] for the reliability. It parses
 // the incoming data into a message using parseMessage and handles the segments, and if all segments has
 // been received, it sends the buffer to either [Conn.Read] or [Conn.ReadPacket].
-func (c *dataChannel) handleMessage(b []byte) error {
+func (c *dataChannel) handleMessage(b []byte) (err error) {
+	c.messageMu.Lock()
+	defer func() {
+		if err != nil {
+			if !c.guard.failed {
+				receiveRejections.Add(1)
+				if errors.Is(err, errReceivedSize) {
+					sizeRejections.Add(1)
+				}
+			}
+			c.guard.failed = true
+			c.clearAssembly()
+		}
+		c.messageMu.Unlock()
+	}()
+	if c.guard.failed {
+		return io.ErrClosedPipe
+	}
+	if len(b) > maxMessageSize+1 {
+		return fmt.Errorf("%w: message segment exceeds %d bytes", errReceivedSize, maxMessageSize+1)
+	}
 	msg, err := parseMessage(b)
 	if err != nil {
 		return fmt.Errorf("parse: %w", err)
@@ -178,36 +202,40 @@ func (c *dataChannel) handleMessage(b []byte) error {
 		return fmt.Errorf("unexpected segment count on UnreliableDataChannel: %d", msg.segments)
 	}
 
-	c.messageMu.Lock()
-	defer c.messageMu.Unlock()
-
 	if c.segments > 0 && c.segments-1 != msg.segments {
 		return fmt.Errorf("invalid promised segments: expected %d, got %d", c.segments-1, msg.segments)
 	}
+	if c.segments == 0 && msg.segments > 0 {
+		select {
+		case <-c.close:
+			return io.ErrClosedPipe
+		default:
+		}
+		c.startAssembly()
+	}
 
 	c.segments = msg.segments
-	c.data = append(c.data, msg.data...)
+	if err := c.appendReceived(msg.data); err != nil {
+		return err
+	}
 
 	if c.segments > 0 {
 		return nil
 	}
+	c.stopAssemblyTimer()
 
 	select {
 	case <-c.close:
 	default:
 		select {
 		case c.packets <- c.data:
-			c.data = nil
+			c.clearAssembly()
 			return nil
 		case <-c.close:
 		}
 	}
 	// Once stopped, every completed packet goes to pending, so none overtakes one queued there.
-	c.pendingMu.Lock()
-	c.pending = append(c.pending, c.data)
-	c.pendingMu.Unlock()
-	c.data = nil
-	return nil
+	return c.queueClosedPacket()
 }
 
 // takePending returns the oldest packet completed once the dataChannel closed.
@@ -218,6 +246,11 @@ func (c *dataChannel) takePending() ([]byte, bool) {
 		return nil, false
 	}
 	pk := c.pending[0]
+	if len(c.guard.pendingCharges) > 0 {
+		assemblyMemory.Add(-c.guard.pendingCharges[0])
+		c.guard.pendingCharges = c.guard.pendingCharges[1:]
+		c.guard.pendingBytes -= int64(len(pk))
+	}
 	c.pending[0] = nil // A closed Conn can outlive its packets, so the queue must not keep them.
 	c.pending = c.pending[1:]
 	if len(c.pending) == 0 {
@@ -233,10 +266,17 @@ func (c *dataChannel) stop() {
 		close(c.close)
 		c.messageMu.Lock()
 		defer c.messageMu.Unlock()
+		c.clearAssembly()
 	})
 }
 
 // endRead marks that Pion delivers no more messages to the dataChannel.
 func (c *dataChannel) endRead() {
-	c.readOnce.Do(func() { close(c.readDone) })
+	c.readOnce.Do(func() {
+		c.pendingMu.Lock()
+		c.guard.readEnded = true
+		c.pendingMu.Unlock()
+		close(c.readDone)
+		time.AfterFunc(closedPacketRetention, c.discardClosedPackets)
+	})
 }
