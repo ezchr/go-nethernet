@@ -112,6 +112,9 @@ func wrapDataChannel(channel *webrtc.DataChannel, reliability MessageReliability
 	return ch
 }
 
+// maxCachedFrame is the largest frame buffer a dataChannel keeps between sends.
+const maxCachedFrame = 16 << 10
+
 // dataChannel represents the data channel responsible for sending and receiving messages in MessageReliability
 // within a Conn. It contains the fields necessary for handling multiple segments received in the embedded [webrtc.DataChannel].
 type dataChannel struct {
@@ -132,6 +135,8 @@ type dataChannel struct {
 	// When writing multiple segments to the dataChannel, it should be locked using
 	// its embedded [sync.Mutex] for guaranteeing ordered segment counts.
 	write sync.Mutex
+	// sendBuf frames each segment Send writes, guarded by write; Pion copies it before Send returns.
+	sendBuf []byte
 
 	// packets can be used to receive packets that are fully-reconstructed from
 	// one or more segments received in the dataChannel.
