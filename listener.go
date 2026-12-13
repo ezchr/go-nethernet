@@ -675,8 +675,7 @@ func (n *listenerNegotiator) finaliseConn(conn *Conn, d *Description, channelsRe
 		return net.ErrClosed
 	case <-conn.ctx.Done():
 		return context.Cause(conn.ctx)
-	case <-conn.candidateReceived:
-		conn.log.Debug("received first candidate")
+	default:
 		if err := n.startTransports(ctx, conn, d, channelsReady); err != nil {
 			return fmt.Errorf("start transports: %w", err)
 		}
@@ -689,8 +688,8 @@ func (n *listenerNegotiator) finaliseConn(conn *Conn, d *Description, channelsRe
 		case <-n.closed:
 			return net.ErrClosed
 		case n.incoming <- conn:
+			return nil
 		}
-		return nil
 	}
 }
 
