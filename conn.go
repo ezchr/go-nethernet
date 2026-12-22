@@ -464,6 +464,10 @@ func (conn *Conn) drain(timeout time.Duration) {
 	}
 }
 
+// BufferedAmount returns the number of bytes written to the Conn that the remote peer has not acknowledged
+// yet. Writes never block, so a caller that sends to a peer which reads slowly should watch it.
+func (conn *Conn) BufferedAmount() uint64 { return conn.bufferedAmount() }
+
 // bufferedAmount returns the number of bytes written to the open data channels that the remote
 // peer has not acknowledged yet.
 func (conn *Conn) bufferedAmount() (n uint64) {
