@@ -134,7 +134,12 @@ func (c *dataChannel) appendReceived(data []byte) error {
 	}
 	need := len(c.data) + len(data)
 	if need > cap(c.data) {
-		capacity := max(32<<10, 2*cap(c.data), need)
+		// Every segment but the last is full, so the first one tells the size of the whole
+		// message; most packets are one small segment.
+		capacity := max(2*cap(c.data), need)
+		if c.data == nil {
+			capacity = need * (int(c.segments) + 1)
+		}
 		if FragmentProtectionEnabled() {
 			capacity = min(capacity, maxReceivedMessage)
 		}
