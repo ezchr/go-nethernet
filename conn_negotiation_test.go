@@ -584,7 +584,7 @@ func TestAbortEndsCloseWaitingForAcknowledgement(t *testing.T) {
 
 	// The dialed side never reads, so Pion stops acknowledging once its receive buffer is full.
 	payload := make([]byte, 1<<20)
-	for i := range 4 {
+	for i := range 8 {
 		if _, err := conn.Write(payload); err != nil {
 			t.Fatalf("Write() #%d error = %v", i, err)
 		}

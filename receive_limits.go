@@ -133,9 +133,16 @@ func (c *dataChannel) appendReceived(data []byte) error {
 		return fmt.Errorf("%w: assembled message exceeds %d bytes", errReceivedSize, maxReceivedMessage)
 	}
 	need := len(c.data) + len(data)
+	if c.data == nil && c.segments == 0 {
+		// The whole message, as most are: Pion hands over each one in a new slice, so it needs no copy.
+		if !reserveAssembly(int64(need)) {
+			return errors.New("global fragmented message memory budget exhausted")
+		}
+		c.guard.reserved, c.data = int64(need), data
+		return nil
+	}
 	if need > cap(c.data) {
-		// Every segment but the last is full, so the first one tells the size of the whole
-		// message; most packets are one small segment.
+		// Every segment but the last is full, so the first one tells the size of the whole message.
 		capacity := max(2*cap(c.data), need)
 		if c.data == nil {
 			capacity = need * (int(c.segments) + 1)
